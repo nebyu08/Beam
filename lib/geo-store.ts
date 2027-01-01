@@ -32,7 +32,8 @@ export const useGeoStore = create<GeoStore>((set, get) => ({
   countries: defaultCountries,
   activeCountry: null,
   hoveredCountry: null,
-  appMode: 'globe',
+  // Visitors land in the whole library; the globe is for picking a country.
+  appMode: 'wave',
   // Initial center slightly facing Europe/Eurasia/Africa:
   globeRotation: [-10, -25, 0],
   targetRotation: null,
