@@ -109,54 +109,6 @@ body {
   }
 }
 
-@keyframes sheen-sweep {
-  0% {
-    transform: translateX(-160%) skewX(-25deg);
-    opacity: 0;
-  }
-  20% {
-    opacity: 0.8;
-  }
-  80% {
-    opacity: 0.8;
-  }
-  100% {
-    transform: translateX(260%) skewX(-25deg);
-    opacity: 0;
-  }
-}
-
-.book-sheen-sweep {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  border-radius: inherit;
-}
-
-.book-sheen-sweep::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 70%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.05) 20%,
-    rgba(255, 255, 255, 0.45) 50%,
-    rgba(255, 255, 255, 0.05) 80%,
-    transparent 100%
-  );
-  transform: translateX(-160%) skewX(-25deg);
-}
-
-.group:hover .book-sheen-sweep::after,
-.group:focus-visible .book-sheen-sweep::after {
-  animation: sheen-sweep 750ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
-}
-
 @keyframes ambient-glow-pulse {
   0%, 100% {
     opacity: 0.55;
@@ -291,92 +243,6 @@ body {
   animation: spin-slow 12s linear infinite;
 }
 
-/* Fun mode: each cover drifts on its own, then pops forward under the pointer. */
-@keyframes fun-float {
-  0% {
-    transform: translate3d(0, -10px, 0) rotateX(-4deg) rotateY(6deg) rotateZ(-2deg);
-  }
-  100% {
-    transform: translate3d(0, 14px, 0) rotateX(5deg) rotateY(-7deg) rotateZ(2.5deg);
-  }
-}
-
-.fun-card {
-  z-index: var(--fun-z, 1);
-}
-
-.fun-card:hover,
-.fun-card:focus-visible {
-  z-index: 240;
-}
-
-.fun-float {
-  transform-style: preserve-3d;
-  animation: fun-float 6.4s ease-in-out infinite alternate;
-}
-
-.group:hover .fun-float,
-.group:focus-visible .fun-float {
-  animation-play-state: paused;
-}
-
-@keyframes fun-arrive {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 28px, -80px) scale(0.72);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.fun-arrive {
-  transform-style: preserve-3d;
-  animation: fun-arrive 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.fun-pop {
-  transform: translate3d(0, 0, 0) scale(1);
-  transform-style: preserve-3d;
-  transition: transform 520ms cubic-bezier(0.22, 1.45, 0.36, 1);
-}
-
-.group:hover .fun-pop,
-.group:focus-visible .fun-pop {
-  transform: translate3d(0, -22px, 150px) scale(1.24);
-}
-
-/* Zero-G Floating Universe Keyframes for Fun Mode */
-@keyframes zero-g-drift {
-  0%, 100% {
-    transform: translateY(-10px) rotateX(-4deg) rotateY(4deg);
-  }
-  50% {
-    transform: translateY(14px) rotateX(5deg) rotateY(-5deg);
-  }
-}
-
-.zero-g-float {
-  animation: zero-g-drift 5.5s ease-in-out infinite alternate;
-}
-
-@keyframes gravity-pulse {
-  0% {
-    transform: scale(1);
-  }
-  40% {
-    transform: scale(1.18) rotateZ(5deg);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-.gravity-pulse-anim {
-  animation: gravity-pulse 0.9s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ambient-glow-pulse,
   .ambient-glow-pulse-secondary,
@@ -387,25 +253,10 @@ body {
   .dust-mote-5,
   .modal-book-breathe,
   .ribbon-flutter,
-  .animate-spin-slow,
-  .fun-float,
-  .fun-arrive,
-  .gravity-pulse-anim,
-  .group:hover .book-sheen-sweep::after,
-  .group:focus-visible .book-sheen-sweep::after {
+  .animate-spin-slow {
     animation: none !important;
-    transition: none !important;
-  }
-
-  .fun-pop,
-  .group:hover .fun-pop,
-  .group:focus-visible .fun-pop {
-    transform: none;
-    transition: none;
   }
 }
-
-
 
 /* Book details panel: slides in beside the swelling cover. */
 .details-panel {

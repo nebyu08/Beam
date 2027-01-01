@@ -11,8 +11,6 @@ interface BookDetailsModalProps {
   onClose: () => void;
   onNextBook?: () => void;
   onPrevBook?: () => void;
-  /** Show the cover in the panel, for views that do not enlarge it themselves. */
-  showCover?: boolean;
 }
 
 function yearLabel(year: number) {
@@ -28,7 +26,6 @@ export default function BookDetailsModal({
   onClose,
   onNextBook,
   onPrevBook,
-  showCover = false,
 }: BookDetailsModalProps) {
   const [coverFailureId, setCoverFailureId] = useState<number | null>(null);
   const [fetchedDetail, setFetchedDetail] = useState<{ id: number; text: string } | null>(null);
@@ -110,9 +107,9 @@ export default function BookDetailsModal({
   return (
     <aside
       aria-label="Book details"
-      className="details-panel fixed inset-x-3 bottom-3 z-[90] flex max-h-[52vh] flex-col overflow-hidden rounded-lg bg-[#07090d]/90 text-white shadow-[0_24px_70px_rgba(0,0,0,0.75)] md:inset-x-auto md:bottom-auto md:left-8 md:top-20 md:max-h-[calc(100vh-7rem)] md:w-[min(36vw,540px)] md:min-w-[400px]"
+      className="details-panel fixed inset-x-3 bottom-3 z-[90] flex max-h-[52vh] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#07090d] text-white shadow-[0_24px_70px_rgba(0,0,0,0.75)] md:inset-x-auto md:bottom-auto md:left-6 md:top-20 md:max-h-[calc(100vh-7rem)] md:w-[min(36vw,540px)] md:min-w-[400px]"
     >
-      {/* The cover, blurred into a backdrop */}
+      {/* The cover itself is the card, seen through dark glass. */}
       {coverSrc && !coverFailed && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -121,25 +118,28 @@ export default function BookDetailsModal({
           alt=""
           aria-hidden="true"
           onError={() => setCoverFailureId(book.id)}
-          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-45 blur-2xl"
+          className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover blur-[4px] saturate-150"
         />
       )}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[#07090d]/60" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[linear-gradient(160deg,rgba(7,9,13,0.62),rgba(7,9,13,0.74)_55%,rgba(7,9,13,0.82))]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[linear-gradient(135deg,rgba(255,255,255,0.16),transparent_38%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),inset_0_0_24px_rgba(255,255,255,0.06)]"
+      />
 
       <div className="relative flex min-h-0 flex-1 flex-col p-5 md:p-7">
         <div className="flex items-start gap-5">
-          {showCover && coverSrc && !coverFailed && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={coverSrc} alt="" className="aspect-[2/3] w-20 shrink-0 rounded-md bg-white/10 object-cover md:w-28" />
-          )}
           <div className="min-w-0 flex-1" aria-live="polite">
             <h2 className="line-clamp-4 text-balance text-xl font-bold leading-[1.15] tracking-tight md:text-[2rem]">
               {book.title}
-              {year && <span className="font-light text-zinc-400"> ({year})</span>}
+              {year && <span className="font-light text-zinc-300"> ({year})</span>}
             </h2>
             <p className="mt-2 text-sm text-zinc-200 md:text-base">
               {book.author}
-              {countryName && <span className="text-zinc-400"> · {countryName}</span>}
+              {countryName && <span className="text-zinc-300"> · {countryName}</span>}
             </p>
           </div>
           {score > 0 && <ScoreRing score={score} />}
