@@ -2,17 +2,24 @@
 
 import React, { useMemo } from 'react';
 import { GeoBook } from '@/lib/geo-types';
-import { PopOrigin } from '@/components/book-details-modal';
 import { useGeoStore } from '@/lib/geo-store';
-import CountryView from '@/components/country-view';
+import CountryView, { ViewMode } from '@/components/country-view';
 
 interface WaveViewProps {
-  keysActive?: boolean;
-  onSelectBook?: (book: GeoBook, origin: PopOrigin) => void;
+  viewMode: ViewMode;
+  onViewModeChange: (mode: ViewMode) => void;
+  openId?: number | null;
+  onSelectBook?: (book: GeoBook) => void;
   onBackToGlobe?: () => void;
 }
 
-export default function WaveView({ keysActive = true, onSelectBook, onBackToGlobe }: WaveViewProps) {
+export default function WaveView({
+  viewMode,
+  onViewModeChange,
+  openId,
+  onSelectBook,
+  onBackToGlobe,
+}: WaveViewProps) {
   const countries = useGeoStore((state) => state.countries);
   const books = useMemo(() => countries.flatMap((country) => country.books), [countries]);
   const shelf = useMemo(
@@ -28,9 +35,12 @@ export default function WaveView({ keysActive = true, onSelectBook, onBackToGlob
   return (
     <CountryView
       country={shelf}
-      keysActive={keysActive}
+      viewMode={viewMode}
+      onViewModeChange={onViewModeChange}
+      openId={openId}
       onSelectBook={onSelectBook}
       onBackToGlobe={onBackToGlobe}
+      backLabel="Browse by country"
     />
   );
 }

@@ -6,9 +6,9 @@ import { useGeoStore } from '@/lib/geo-store';
 import { Book } from '@/lib/types';
 import { Waves } from 'lucide-react';
 import EarthGlobe from '@/components/earth-globe';
-import CountryView from '@/components/country-view';
+import CountryView, { ViewMode } from '@/components/country-view';
 import WaveView from '@/components/wave-view';
-import BookDetailsModal, { PopOrigin } from '@/components/book-details-modal';
+import BookDetailsModal from '@/components/book-details-modal';
 import LoadingScreen from '@/components/loading-screen';
 import { GeoBook } from '@/lib/geo-types';
 
@@ -33,7 +33,7 @@ export default function Home() {
   } = useGeoStore();
 
   const [activeModal, setActiveModal] = useState<'details' | null>(null);
-  const [popOrigin, setPopOrigin] = useState<PopOrigin | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('field');
   const [isIntroReady, setIsIntroReady] = useState(false);
   const [introDismissed, setIntroDismissed] = useState(false);
 
@@ -67,7 +67,6 @@ export default function Home() {
   const handleCloseDock = useCallback(() => {
     setActiveModal(null);
     setSelectedBook(null);
-    setPopOrigin(null);
   }, [setSelectedBook]);
 
   // Global Keyboard Navigation
@@ -125,9 +124,8 @@ export default function Home() {
   ]);
 
   const handleSelectBook = useCallback(
-    (book: Book, origin?: PopOrigin) => {
+    (book: Book) => {
       setSelectedBook(book);
-      setPopOrigin(origin ?? null);
       setActiveModal('details');
     },
     [setSelectedBook]
@@ -163,6 +161,7 @@ export default function Home() {
   }, [selectedBook, appMode, activeCountry, countries, setSelectedBook]);
 
   const isDetailsDockOpen = activeModal === 'details' && !!selectedBook;
+  const openId = isDetailsDockOpen ? selectedBook.id : null;
   const countryOpen = appMode === 'country' && !!activeCountry;
   const waveOpen = appMode === 'wave';
   const overlayOpen = countryOpen || waveOpen;
@@ -201,26 +200,32 @@ export default function Home() {
         <CountryView
           key={activeCountry.id}
           country={activeCountry}
-          keysActive={!isDetailsDockOpen}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          openId={openId}
           onBackToGlobe={handleBackToGlobe}
           onSelectBook={handleSelectBook}
         />
       )}
 
       {waveOpen && (
-        <WaveView keysActive={!isDetailsDockOpen} onSelectBook={handleSelectBook} onBackToGlobe={handleBackToGlobe} />
+        <WaveView
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          openId={openId}
+          onSelectBook={handleSelectBook}
+          onBackToGlobe={handleBackToGlobe}
+        />
       )}
 
       <BookDetailsModal
         isOpen={isDetailsDockOpen}
         book={selectedBook}
         countryName={detailCountry}
-        origin={popOrigin}
         onClose={handleCloseDock}
-        onBackToGlobe={handleBackToGlobe}
         onNextBook={handleNextBook}
         onPrevBook={handlePrevBook}
-        clearOfBar={overlayOpen}
+        showCover={viewMode !== 'field'}
       />
 
       {/* Atmospheric Intro Loading Screen: "theres nothing to read" with animated dots */}

@@ -406,3 +406,21 @@ body {
 }
 
 
+
+/* Book details panel: slides in beside the swelling cover. */
+.details-panel {
+  animation: details-in 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes details-in {
+  from {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .details-panel {
+    animation: none;
+  }
+}

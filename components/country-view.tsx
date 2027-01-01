@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { GeoBook } from '@/lib/geo-types';
-import { PopOrigin } from '@/components/book-details-modal';
+import WaveField from '@/components/wave-field';
 import {
   ArrowLeft,
   Sparkles,
@@ -10,7 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 
-export type ViewMode = 'line' | 'fun';
+export type ViewMode = 'field' | 'line' | 'fun';
 
 // Subtle click/pulse sound for Fun Mode interactions
 function playCassetteSound(type: 'click' | 'tape' | 'flip', muted = false) {
@@ -77,9 +77,13 @@ interface CountryViewProps {
     tagline?: string;
     books: GeoBook[];
   };
-  keysActive?: boolean;
+  viewMode: ViewMode;
+  onViewModeChange: (mode: ViewMode) => void;
+  /** The book whose details are showing, if any. */
+  openId?: number | null;
   onBackToGlobe?: () => void;
-  onSelectBook?: (book: GeoBook, origin: PopOrigin) => void;
+  backLabel?: string;
+  onSelectBook?: (book: GeoBook) => void;
 }
 
 /* Subtle Warped 3D Wireframe Grid Background matching the Pinterest Line Mode reference */
@@ -139,12 +143,15 @@ function WarpedGridBackground() {
 
 export default function CountryView({
   country,
-  keysActive = true,
+  viewMode,
+  onViewModeChange: setViewMode,
+  openId = null,
   onBackToGlobe,
+  backLabel,
   onSelectBook,
 }: CountryViewProps) {
   const books = country.books;
-  const [viewMode, setViewMode] = useState<ViewMode>('line');
+  const keysActive = openId == null;
   const [failedCovers, setFailedCovers] = useState<Record<number, true>>({});
   const [viewWidth, setViewWidth] = useState(1200);
 
@@ -250,12 +257,7 @@ export default function CountryView({
   const handleSurpriseMe = useCallback(() => {
     if (books.length === 0) return;
     const random = books[Math.floor(Math.random() * books.length)];
-    onSelectBook?.(random, {
-      left: window.innerWidth / 2 - 100,
-      top: window.innerHeight / 2 - 140,
-      width: 200,
-      height: 280,
-    });
+    onSelectBook?.(random);
   }, [books, onSelectBook]);
 
   // --- Fun Mode Pulse Trigger ---
@@ -502,13 +504,7 @@ export default function CountryView({
   const handleCardClick = (book: GeoBook, e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (hasDraggedRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    onSelectBook?.(book, {
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-    });
+    onSelectBook?.(book);
   };
 
   const isWide = viewWidth >= 1024;
@@ -523,27 +519,48 @@ export default function CountryView({
       ref={containerRef}
       className="absolute inset-0 z-20 overflow-hidden overscroll-none bg-black text-white select-none touch-none"
     >
-      {/* 3D Warped Wireframe Grid Background (Active in both modes) */}
-      <WarpedGridBackground />
+      {/* 3D Warped Wireframe Grid Background (Line and Fun modes) */}
+      {viewMode !== 'field' && <WarpedGridBackground />}
+
+      {viewMode === 'field' && (
+        <WaveField
+          books={books}
+          label={country.name}
+          openId={openId}
+          onSelect={onSelectBook}
+          onUnavailable={() => setViewMode('line')}
+        />
+      )}
 
       {/* Top Header Bar */}
       <header className="relative z-30 flex items-center justify-between px-5 pt-5 sm:px-8 sm:pt-6">
         <div className="flex items-center gap-3">
-          <BackToGlobeButton onClick={onBackToGlobe || (() => {})} />
+          <BackToGlobeButton onClick={onBackToGlobe || (() => {})} label={backLabel} />
         </div>
 
         {/* Center Minimal Branding or Title */}
         <div className="hidden sm:flex items-center gap-2 rounded-full bg-white/5 border border-white/10 px-4 py-1.5 backdrop-blur-md">
           <Compass className="h-4 w-4 text-zinc-300" />
           <span className="text-xs font-semibold tracking-wider uppercase text-zinc-300">
-            {viewMode === 'line' ? 'Literary Motion' : 'Zero-G Canon'}
+            {viewMode === 'field' ? country.name : viewMode === 'line' ? 'Literary Motion' : 'Zero-G Canon'}
           </span>
         </div>
 
         {/* Right Info, View Mode Switcher, and Actions */}
         <div className="flex items-center gap-2.5 sm:gap-3">
-          {/* View Mode Switcher: Line Mode vs Fun Mode */}
+          {/* View Mode Switcher: Field, Line or Fun */}
           <div className="flex items-center rounded-full bg-white/10 p-0.5 border border-white/15 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setViewMode('field')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all ${
+                viewMode === 'field'
+                  ? 'bg-white text-black shadow-md font-semibold'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <span>Field</span>
+            </button>
             <button
               type="button"
               onClick={() => setViewMode('line')}
@@ -578,7 +595,7 @@ export default function CountryView({
             <span>Surprise me</span>
           </button>
 
-          <span className="text-xs font-mono px-3 py-1.5 rounded-full bg-black/50 border border-white/10 text-zinc-300">
+          <span className="hidden sm:inline text-xs font-mono px-3 py-1.5 rounded-full bg-black/50 border border-white/10 text-zinc-300">
             {books.length} titles
           </span>
         </div>
@@ -1000,15 +1017,21 @@ export default function CountryView({
   );
 }
 
-export function BackToGlobeButton({ onClick }: { onClick: () => void }) {
+export function BackToGlobeButton({
+  onClick,
+  label = 'Back to globe',
+}: {
+  onClick: () => void;
+  label?: string;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group inline-flex items-center gap-2 rounded-full bg-white/95 px-4 py-2 text-xs sm:text-sm font-semibold text-black shadow-[0_10px_25px_-8px_rgba(0,0,0,0.8)] backdrop-blur-md transition-all hover:bg-white hover:scale-105 hover:shadow-[0_14px_28px_-6px_rgba(255,255,255,0.25)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-95"
+      className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white/95 px-4 py-2 text-xs sm:text-sm font-semibold text-black shadow-[0_10px_25px_-8px_rgba(0,0,0,0.8)] backdrop-blur-md transition-all hover:bg-white hover:scale-105 hover:shadow-[0_14px_28px_-6px_rgba(255,255,255,0.25)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-95"
     >
       <ArrowLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" />
-      <span>Back to globe</span>
+      <span>{label}</span>
       <kbd className="hidden sm:inline-block rounded-md bg-zinc-200/90 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-zinc-800 border border-zinc-300">
         Esc
       </kbd>
