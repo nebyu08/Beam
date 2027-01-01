@@ -6,9 +6,10 @@ import { useGeoStore } from '@/lib/geo-store';
 import { Book } from '@/lib/types';
 import { Waves } from 'lucide-react';
 import EarthGlobe from '@/components/earth-globe';
-import CountryView, { ViewMode } from '@/components/country-view';
+import CountryView from '@/components/country-view';
 import WaveView from '@/components/wave-view';
 import BookDetailsModal from '@/components/book-details-modal';
+import GithubLink from '@/components/github-link';
 import LoadingScreen from '@/components/loading-screen';
 import { GeoBook } from '@/lib/geo-types';
 
@@ -33,7 +34,6 @@ export default function Home() {
   } = useGeoStore();
 
   const [activeModal, setActiveModal] = useState<'details' | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>('field');
   const [isIntroReady, setIsIntroReady] = useState(false);
   const [introDismissed, setIntroDismissed] = useState(false);
 
@@ -200,8 +200,6 @@ export default function Home() {
         <CountryView
           key={activeCountry.id}
           country={activeCountry}
-          viewMode={viewMode}
-          onViewModeChange={setViewMode}
           openId={openId}
           onBackToGlobe={handleBackToGlobe}
           onSelectBook={handleSelectBook}
@@ -210,13 +208,13 @@ export default function Home() {
 
       {waveOpen && (
         <WaveView
-          viewMode={viewMode}
-          onViewModeChange={setViewMode}
           openId={openId}
           onSelectBook={handleSelectBook}
           onBackToGlobe={handleBackToGlobe}
         />
       )}
+
+      {introDismissed && <GithubLink />}
 
       <BookDetailsModal
         isOpen={isDetailsDockOpen}
@@ -225,7 +223,6 @@ export default function Home() {
         onClose={handleCloseDock}
         onNextBook={handleNextBook}
         onPrevBook={handlePrevBook}
-        showCover={viewMode !== 'field'}
       />
 
       {/* Atmospheric Intro Loading Screen: "theres nothing to read" with animated dots */}
