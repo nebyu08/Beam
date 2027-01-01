@@ -18,7 +18,7 @@ Live at [nothing.nebiyu.et](https://nothing.nebiyu.et).
 
 ## The idea
 
-You land in the whole library at once: every book from every country, small as a dot, with a lens that swells the covers around one of them. Click anywhere and the lens flies there. Click the swollen cover and it fills the screen, with the book's details beside it. If you would rather start from a place, **Browse by country** takes you to the globe.
+You land in the whole library at once: every book from every country, small as a dot, with a lens that swells the covers around one of them. Move the mouse and the lens follows. Click the swollen cover and it fills the screen, with the book's details beside it. If you would rather start from a place, **Browse by country** takes you to the globe.
 
 A list of countries asks you to already know where you want to go. A globe does not. You turn it, a place catches your eye, and you go in.
 
@@ -47,9 +47,11 @@ Then open [localhost:3000](http://localhost:3000).
 
 | Key | What it does |
 | --- | --- |
-| Drag | Turn the globe, or move the lens |
+| Mouse | Steer the lens |
+| Drag | Turn the globe, or push the field of covers |
 | Scroll | Grow or shrink the lens |
-| Click | Move the lens to a book, then open it |
+| Click | Open a country, or the book under the mouse |
+| Tap | Bring a book closer, then open it |
 | Space | A country you did not pick, or a book you did not pick |
 | Arrows | Move across the covers |
 | Enter | Open the cover you are on |

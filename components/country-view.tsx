@@ -539,7 +539,7 @@ export default function CountryView({
         </div>
 
         {/* Center Minimal Branding or Title */}
-        <div className="hidden sm:flex items-center gap-2 rounded-full bg-white/5 border border-white/10 px-4 py-1.5 backdrop-blur-md">
+        <div className="hidden sm:flex items-center gap-2 rounded-full bg-zinc-900/85 border border-white/10 px-4 py-1.5">
           <Compass className="h-4 w-4 text-zinc-300" />
           <span className="text-xs font-semibold tracking-wider uppercase text-zinc-300">
             {viewMode === 'field' ? country.name : viewMode === 'line' ? 'Literary Motion' : 'Zero-G Canon'}
@@ -549,7 +549,7 @@ export default function CountryView({
         {/* Right Info, View Mode Switcher, and Actions */}
         <div className="flex items-center gap-2.5 sm:gap-3">
           {/* View Mode Switcher: Field, Line or Fun */}
-          <div className="flex items-center rounded-full bg-white/10 p-0.5 border border-white/15 backdrop-blur-md">
+          <div className="flex items-center rounded-full bg-zinc-900/85 p-0.5 border border-white/15">
             <button
               type="button"
               onClick={() => setViewMode('field')}
@@ -589,13 +589,13 @@ export default function CountryView({
           <button
             type="button"
             onClick={handleSurpriseMe}
-            className="group hidden sm:inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 px-3.5 py-1.5 text-xs font-medium text-zinc-100 backdrop-blur-md transition-colors"
+            className="group hidden sm:inline-flex items-center gap-2 rounded-full bg-zinc-900/85 hover:bg-zinc-700 border border-white/15 px-3.5 py-1.5 text-xs font-medium text-zinc-100 transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5 text-zinc-300" />
             <span>Surprise me</span>
           </button>
 
-          <span className="hidden sm:inline text-xs font-mono px-3 py-1.5 rounded-full bg-black/50 border border-white/10 text-zinc-300">
+          <span className="hidden sm:inline text-xs font-mono px-3 py-1.5 rounded-full bg-zinc-900/85 border border-white/10 text-zinc-300">
             {books.length} titles
           </span>
         </div>

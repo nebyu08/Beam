@@ -29,6 +29,8 @@ const ID_RANGE = 16384;
 const THUMB_LOADS = 32;
 const POOL_LOADS = 8;
 const DRAG_PX_PER_CELL = 40;
+/** How far the pointer roams over the open cover before the lens follows, in lens pushes. */
+const LEASH = 0.36;
 /** From this width the details panel sits beside the open cover, not below it. */
 const WIDE_PX = 768;
 
@@ -77,6 +79,7 @@ uniform float uGap;
 uniform highp sampler2D uSites;
 uniform highp sampler2DArray uCovers;
 uniform highp sampler2DArray uPool;
+uniform float uFade[${POOL_LAYERS}];
 
 const float ASPECT = 1.5;
 const vec2 METRIC = vec2(1.0, 1.0 / ASPECT);
@@ -179,14 +182,17 @@ void main() {
   int packed = int(site.w + 0.5);
   int id = packed % ${ID_RANGE};
   int layer = packed / ${ID_RANGE} - 1;
-  vec3 color;
-  if (layer >= 0) {
-    color = texture(uPool, vec3(clamp(uv, 0.003, 0.997), float(layer))).rgb;
-  } else {
+  float fade = layer >= 0 ? uFade[layer] : 0.0;
+  vec3 color = vec3(0.0);
+  if (fade < 1.0) {
     // Resting cells shrink the thumbnail, so average a few taps.
     vec2 t = vec2(0.25) / (2.0 * outer);
     color = 0.25 * (thumbAt(id, uv + t) + thumbAt(id, uv - t) +
       thumbAt(id, uv + vec2(t.x, -t.y)) + thumbAt(id, uv + vec2(-t.x, t.y)));
+  }
+  if (fade > 0.0) {
+    vec3 full = texture(uPool, vec3(clamp(uv, 0.003, 0.997), float(layer))).rgb;
+    color = mix(color, full, fade);
   }
 
   float away = length(d) / max(uReach, 1.0);
@@ -229,6 +235,36 @@ async function fetchCoverSheets() {
 function shortest(delta: number, size: number) {
   const ahead = mod(delta, size);
   return ahead > size / 2 ? ahead - size : ahead;
+}
+
+/**
+ * One step of a critically damped spring. It keeps its velocity when the target
+ * moves, so motion bends towards a new target instead of restarting.
+ */
+function glide<K extends string>(
+  pose: Record<K, number>,
+  rate: Record<K, number>,
+  key: K,
+  target: number,
+  stiffness: number,
+  dt: number,
+) {
+  const offset = pose[key] - target;
+  const pull = rate[key] + stiffness * offset;
+  const decay = Math.exp(-stiffness * dt);
+  pose[key] = target + (offset + pull * dt) * decay;
+  rate[key] = (rate[key] - stiffness * pull * dt) * decay;
+}
+
+/** Crops and scales a cover off the main thread. */
+function coverBitmap(image: HTMLImageElement, w: number, h: number) {
+  const sw = Math.min(image.naturalWidth, (image.naturalHeight * w) / h);
+  const sh = Math.min(image.naturalHeight, (image.naturalWidth * h) / w);
+  return createImageBitmap(image, (image.naturalWidth - sw) / 2, (image.naturalHeight - sh) / 2, sw, sh, {
+    resizeWidth: w,
+    resizeHeight: h,
+    resizeQuality: 'high',
+  });
 }
 
 function mod(value: number, size: number) {
@@ -467,6 +503,7 @@ export default function WaveField({
       origin: at('uOrigin'),
       window: at('uWindow'),
       gap: at('uGap'),
+      fade: at('uFade'),
     };
 
     // --- Textures ---
@@ -527,6 +564,13 @@ export default function WaveField({
           const y = slot.row * thumb.h;
           sheetCtx.fillStyle = `hsl(${jacketHue(books[id].title || 'book')} 9% 32%)`;
           sheetCtx.fillRect(x, y, thumb.w, thumb.h);
+          if (count < LARGE_SHELF) {
+            // Readable from the first frame, before any cover has loaded.
+            sheetCtx.save();
+            sheetCtx.translate(x, y);
+            paintJacket(sheetCtx, books[id], thumb.w, thumb.h, fontFamily);
+            sheetCtx.restore();
+          }
           paintCover?.(id, x, y);
         }
         gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, sheetW, sheetH, 1, gl.RGBA, gl.UNSIGNED_BYTE, sheetCtx.canvas);
@@ -542,15 +586,18 @@ export default function WaveField({
         thumb.w, thumb.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, thumbCtx.canvas,
       );
     };
-    const uploadPool = (layer: number) => {
+    const uploadPool = (layer: number, source: TexImageSource) => {
       gl.activeTexture(gl.TEXTURE2);
       gl.texSubImage3D(
-        gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, POOL_W, POOL_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, poolCtx.canvas,
+        gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, POOL_W, POOL_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, source,
       );
     };
 
     // --- Cover loading ---
     let alive = true;
+    /** Painting and uploading, done one piece per frame so motion never stalls. */
+    const poolJobs: (() => void)[] = [];
+    const thumbJobs: (() => void)[] = [];
     /** Tries each url in turn. Open Library answers a missing cover with a 1px image. */
     const loadCover = (urls: string[], done: (image: HTMLImageElement | null) => void) => {
       const image = new Image();
@@ -588,7 +635,13 @@ export default function WaveField({
           if (!alive) return;
           const slots = new Map(manifest.covers.map((key, slot) => [key, slot]));
           paintSheets((id, x, y) => {
-            const slot = slots.get(coverKey(coverOf(id)));
+            const src = coverOf(id);
+            const slot = slots.get(coverKey(src));
+            if (src && slot === undefined) return;
+            if (!thumbDone[id]) {
+              thumbDone[id] = 1;
+              thumbsLeft -= 1;
+            }
             if (slot === undefined) return;
             const from = slotOf(slot, manifest.cols, manifest.perSheet);
             sheetCtx.drawImage(
@@ -596,10 +649,6 @@ export default function WaveField({
               from.col * manifest.cellW, from.row * manifest.cellH, manifest.cellW, manifest.cellH,
               x, y, thumb.w, thumb.h,
             );
-            if (!thumbDone[id]) {
-              thumbDone[id] = 1;
-              thumbsLeft -= 1;
-            }
           });
         })
         .catch((error) => console.warn(error))
@@ -610,31 +659,34 @@ export default function WaveField({
     const loadThumb = (id: number) => {
       thumbDone[id] = 1;
       const src = coverOf(id);
+      const finish = (image: HTMLImageElement | null) =>
+        thumbJobs.push(() => {
+          if (image) paintPhoto(thumbCtx, image, thumb.w, thumb.h);
+          else paintJacket(thumbCtx, books[id], thumb.w, thumb.h, fontFamily);
+          uploadThumb(id);
+        });
       if (!src) {
-        paintJacket(thumbCtx, books[id], thumb.w, thumb.h, fontFamily);
-        uploadThumb(id);
+        finish(null);
         return;
       }
       thumbLoads += 1;
       const first = count >= LARGE_SHELF ? thumbCover(src) : src;
       loadCover(first === src ? [src] : [first, src], (image) => {
         thumbLoads -= 1;
-        if (image) paintPhoto(thumbCtx, image, thumb.w, thumb.h);
-        else paintJacket(thumbCtx, books[id], thumb.w, thumb.h, fontFamily);
-        uploadThumb(id);
+        finish(image);
       });
     };
 
-    type PoolEntry = { layer: number; ready: boolean; loaded: boolean; sharp: boolean; used: number };
+    type PoolEntry = { layer: number; ready: boolean; loaded: boolean; sharp: boolean; used: number; fade: number };
     const pool = new Map<number, PoolEntry>();
     let poolLoads = 0;
-    const loadPool = (id: number, now: number) => {
+    const loadPool = (id: number, now: number, urgent: boolean) => {
       const entry = pool.get(id);
       if (entry) {
         entry.used = now;
         return;
       }
-      if (poolLoads >= POOL_LOADS) return;
+      if (poolLoads >= POOL_LOADS && !urgent) return;
       let layer = pool.size;
       if (pool.size >= POOL_LAYERS) {
         let oldest = -1;
@@ -649,39 +701,39 @@ export default function WaveField({
         layer = pool.get(oldest)!.layer;
         pool.delete(oldest);
       }
-      const fresh: PoolEntry = { layer, ready: false, loaded: false, sharp: false, used: now };
+      const fresh: PoolEntry = { layer, ready: false, loaded: false, sharp: false, used: now, fade: 0 };
       pool.set(id, fresh);
-      const finish = (image: HTMLImageElement | null) => {
-        if (image) paintPhoto(poolCtx, image, POOL_W, POOL_H);
-        else paintJacket(poolCtx, books[id], POOL_W, POOL_H, fontFamily);
-        uploadPool(layer);
+      const src = coverOf(id);
+      const show = (source: TexImageSource) => {
+        uploadPool(layer, source);
         fresh.ready = true;
         fresh.loaded = true;
-        if (image) {
-          // The big cover also fills in its small dot, without a second request.
-          paintPhoto(thumbCtx, image, thumb.w, thumb.h);
-          uploadThumb(id);
-          if (!thumbDone[id]) {
-            thumbDone[id] = 1;
-            thumbsLeft -= 1;
-          }
-        }
       };
-      const src = coverOf(id);
+      const printJacket = () =>
+        poolJobs.push(() => {
+          paintJacket(poolCtx, books[id], POOL_W, POOL_H, fontFamily);
+          show(poolCtx.canvas);
+          fresh.sharp = true;
+        });
       if (!src) {
-        finish(null);
-        fresh.sharp = true;
+        printJacket();
         return;
       }
-      // Show a printed jacket until the cover arrives, so the title is always readable.
-      paintJacket(poolCtx, books[id], POOL_W, POOL_H, fontFamily);
-      uploadPool(layer);
-      fresh.ready = true;
       poolLoads += 1;
       loadCover([src], (image) => {
         poolLoads -= 1;
-        if (!image) fresh.sharp = true;
-        finish(image);
+        if (!image) {
+          printJacket();
+          return;
+        }
+        coverBitmap(image, POOL_W, POOL_H).then(
+          (bitmap) =>
+            poolJobs.push(() => {
+              show(bitmap);
+              bitmap.close();
+            }),
+          printJacket,
+        );
       });
     };
     const sharpen = (id: number) => {
@@ -689,42 +741,55 @@ export default function WaveField({
       if (!entry || !entry.loaded || entry.sharp) return;
       entry.sharp = true;
       loadCover([sharperCover(coverOf(id))], (image) => {
-        if (!image || pool.get(id) !== entry) return;
-        paintPhoto(poolCtx, image, POOL_W, POOL_H);
-        uploadPool(entry.layer);
+        if (!image) return;
+        coverBitmap(image, POOL_W, POOL_H).then(
+          (bitmap) =>
+            poolJobs.push(() => {
+              if (pool.get(id) === entry) uploadPool(entry.layer, bitmap);
+              bitmap.close();
+            }),
+          () => undefined,
+        );
       });
     };
 
     // --- View and lens state. Positions are device pixels, focus is in cells. ---
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const box = { w: 1, h: 1, dpr: 1, pitch: 16, push: 100, reach: 130 };
+    const size = { w: root.clientWidth, h: root.clientHeight };
     let zoom = 1;
-    /** 0 while browsing, 1 while a book is open. */
-    let opened = 0;
-    const isWide = () => root.clientWidth >= WIDE_PX;
+    /** Everything on a spring. `opened` runs from 0 while browsing to 1 with a book open. */
+    const pose = { col: 0, row: 0, strength: motion.matches ? 1 : 0, x: 0, y: 0, opened: 0, caption: 0 };
+    const rate = { col: 0, row: 0, strength: 0, x: 0, y: 0, opened: 0, caption: 0 };
+    const isWide = () => size.w >= WIDE_PX;
     const measure = () => {
       box.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      box.w = Math.max(1, Math.round(root.clientWidth * box.dpr));
-      box.h = Math.max(1, Math.round(root.clientHeight * box.dpr));
+      box.w = Math.max(1, Math.round(size.w * box.dpr));
+      box.h = Math.max(1, Math.round(size.h * box.dpr));
       if (canvas.width !== box.w) canvas.width = box.w;
       if (canvas.height !== box.h) canvas.height = box.h;
       box.pitch = Math.max(MIN_PITCH * box.dpr, Math.sqrt((box.w * box.h) / (shelf.cells * ASPECT)));
       const browsing = Math.min(box.w * 0.3, box.h * 0.25) * zoom;
       const reading = isWide() ? Math.min(box.w * 0.42, box.h * 0.64) : Math.min(box.w * 0.62, box.h * 0.34);
-      box.push = browsing + (reading - browsing) * opened;
+      box.push = browsing + (reading - browsing) * pose.opened;
       box.reach = box.push * 1.3;
     };
     const shelf = createShelf(count, root.clientWidth / Math.max(root.clientHeight, 1));
     measure();
 
+    /** Where the lens is heading, in cells. Fractional while the pointer steers it. */
+    const aim = { col: 0, row: 0 };
+    /** The point the pointer drags about on its leash, in cells. */
+    const anchor = { col: 0, row: 0 };
+    /** The cell nearest the aim. */
     const focus = { col: 0, row: 0 };
-    const lens = { col: 0, row: 0, strength: motion.matches ? 1 : 0 };
-    const camera = { x: -box.w / 2, y: -box.h * 0.55 };
-    const cameraTarget = { ...camera };
+    const cameraTarget = { x: -box.w / 2, y: -box.h * 0.55 };
+    pose.x = cameraTarget.x;
+    pose.y = cameraTarget.y;
     /** Keeps the whole lens on screen with room for the caption above it. */
     const aimCamera = () => {
-      const x = focus.col * box.pitch;
-      const y = focus.row * box.pitch * ASPECT;
+      const x = aim.col * box.pitch;
+      const y = aim.row * box.pitch * ASPECT;
       if (openIdRef.current != null) {
         // Leave room for the details panel: on the left, or below on a phone.
         cameraTarget.x = x - box.w * (isWide() ? 0.63 : 0.5);
@@ -735,12 +800,45 @@ export default function WaveField({
       cameraTarget.x = x - clamp(x - cameraTarget.x, marginX, box.w - marginX);
       cameraTarget.y = y - clamp(y - cameraTarget.y, box.h * 0.52, box.h * 0.6);
     };
+    const aimAt = (col: number, row: number) => {
+      aim.col = col;
+      aim.row = row;
+      focus.col = Math.round(col);
+      focus.row = Math.round(row);
+    };
+    /** Sends the lens to a cell and brings that cell into view. */
     const setFocus = (col: number, row: number) => {
-      if (col === focus.col && row === focus.row) return;
-      focus.col = col;
-      focus.row = row;
+      anchor.col = col;
+      anchor.row = row;
+      pointer.steering = false;
+      aimAt(col, row);
       aimCamera();
-      setFocused(books[shelf.bookAt(col, row)]);
+    };
+
+    /** The mouse, in device pixels. It steers the lens until something else moves it. */
+    const pointer = { x: 0, y: 0, steering: false, movedAt: 0 };
+    const steer = (now: number, dt: number) => {
+      const dx = pointer.x - (anchor.col * box.pitch - pose.x);
+      const dy = (pointer.y - (anchor.row * box.pitch * ASPECT - pose.y)) / ASPECT;
+      const dist = Math.hypot(dx, dy);
+      const leash = box.push * LEASH;
+      if (dist > leash) {
+        const pull = (dist - leash) / dist / box.pitch;
+        anchor.col += dx * pull;
+        anchor.row += dy * pull;
+        pointer.movedAt = now;
+        aimAt(anchor.col, anchor.row);
+      } else if (now - pointer.movedAt > 120) {
+        // At rest, settle on one book.
+        aimAt(Math.round(anchor.col), Math.round(anchor.row));
+      }
+      // Near an edge of the screen the field slides on, so the mouse never runs out of room.
+      const edge = (at: number, span: number) => {
+        const out = at / (span / 2) - 1;
+        return Math.sign(out) * clamp((Math.abs(out) - 0.8) / 0.2, 0, 1) ** 2;
+      };
+      cameraTarget.x += edge(pointer.x, box.w) * 380 * box.dpr * dt;
+      cameraTarget.y += edge(pointer.y, box.h) * 380 * box.dpr * dt;
     };
 
     const win = { col: 0, row: 0, cols: 0, rows: 0 };
@@ -748,8 +846,8 @@ export default function WaveField({
     const layoutSites = (time: number, lensX: number, lensY: number, push: number) => {
       const pitchX = box.pitch;
       const pitchY = box.pitch * ASPECT;
-      win.col = Math.floor(camera.x / pitchX) - 3;
-      win.row = Math.floor(camera.y / pitchY) - 3;
+      win.col = Math.floor(pose.x / pitchX) - 3;
+      win.row = Math.floor(pose.y / pitchY) - 3;
       const cols = Math.ceil(box.w / pitchX) + 7;
       const rows = Math.ceil(box.h / pitchY) + 7;
       if (cols !== win.cols || rows !== win.rows) {
@@ -766,8 +864,8 @@ export default function WaveField({
         const row = win.row + j;
         for (let i = 0; i < cols; i += 1) {
           const col = win.col + i;
-          const dx = col * pitchX - camera.x - lensX;
-          const dy = row * pitchY - camera.y - lensY;
+          const dx = col * pitchX - pose.x - lensX;
+          const dy = row * pitchY - pose.y - lensY;
           const my = dy / ASPECT;
           const r = Math.hypot(dx, my);
           const safe = Math.max(r, 0.0001);
@@ -776,7 +874,7 @@ export default function WaveField({
           // the focused cover. The shader's walk to the nearest site absorbs this.
           const diagonal = ((2 * dx * my) / (safe * safe)) ** 2;
           const shove =
-            lensPush(r, pitchX, push, box.reach) * (1 + (0.24 + 0.2 * opened) * diagonal * Math.exp((-n * n) / 9));
+            lensPush(r, pitchX, push, box.reach) * (1 + (0.24 + 0.2 * pose.opened) * diagonal * Math.exp((-n * n) / 9));
           const calm = sway * Math.min(1, n * 0.25);
           const x = lensX + (dx / safe) * (r + shove) + Math.sin(row * 0.31 + time * 0.7) * calm;
           const y =
@@ -814,11 +912,11 @@ export default function WaveField({
     const openFocused = () => onSelectRef.current?.(books[shelf.bookAt(focus.col, focus.row)]);
 
     const queueCovers = (now: number) => {
-      const centreCol = Math.round(lens.col);
-      const centreRow = Math.round(lens.row);
+      const centreCol = focus.col;
+      const centreRow = focus.row;
       const reach = Math.ceil(POOL_RADIUS);
-      const travelling = Math.hypot(focus.col - lens.col, focus.row - lens.row) > 3;
-      if (!travelling) {
+      // Skip covers that would be gone again before they loaded.
+      if (Math.hypot(rate.col, rate.row) * box.pitch < box.push * 3) {
         const near: { id: number; dist: number }[] = [];
         for (let y = -reach; y <= reach; y += 1) {
           for (let x = -reach; x <= reach; x += 1) {
@@ -827,8 +925,9 @@ export default function WaveField({
           }
         }
         near.sort((a, b) => a.dist - b.dist);
-        for (const item of near) loadPool(item.id, now);
-        sharpen(shelf.bookAt(focus.col, focus.row));
+        // The focused cover never waits behind ones already passed.
+        for (const item of near) loadPool(item.id, now, item.dist === 0);
+        sharpen(shelf.bookAt(centreCol, centreRow));
       }
       if (!sheetsSettled || thumbLoads >= THUMB_LOADS || thumbsLeft === 0) return;
       const waiting: { id: number; dist: number }[] = [];
@@ -855,12 +954,16 @@ export default function WaveField({
     let last = performance.now();
     let nextQueue = 0;
     let lastOpenId: number | null = null;
+    /** The book the caption names, and since when the lens has been on another. */
+    let captionId = 0;
+    let waitingId = 0;
+    let waitingSince = 0;
+    const captionSize = { w: 0, h: 0 };
+    const fades = new Float32Array(POOL_LAYERS);
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const ease = (rate: number) => (motion.matches ? 1 : 1 - Math.exp(-dt * rate));
-
       const openNow = openIdRef.current;
       if (openNow !== lastOpenId) {
         lastOpenId = openNow;
@@ -871,21 +974,40 @@ export default function WaveField({
         }
         aimCamera();
       }
-      opened += ((openNow == null ? 0 : 1) - opened) * ease(5);
+      if (pointer.steering && openNow == null && !drag) steer(now, dt);
+
+      const away = Math.hypot(aim.col - pose.col, (aim.row - pose.row) * ASPECT) * box.pitch;
+      const targets = {
+        col: aim.col,
+        row: aim.row,
+        x: cameraTarget.x,
+        y: cameraTarget.y,
+        // The lens relaxes while it travels and swells again on arrival.
+        strength: 1 - 0.45 * Math.min(1, away / (box.push * 1.8)),
+        opened: openNow == null ? 0 : 1,
+      };
+      if (motion.matches) {
+        Object.assign(pose, targets);
+      } else {
+        const hold = pointer.steering ? 11 : 7.5;
+        glide(pose, rate, 'col', targets.col, hold, dt);
+        glide(pose, rate, 'row', targets.row, hold, dt);
+        glide(pose, rate, 'x', targets.x, drag ? 28 : 6, dt);
+        glide(pose, rate, 'y', targets.y, drag ? 28 : 6, dt);
+        glide(pose, rate, 'strength', targets.strength, 7, dt);
+        glide(pose, rate, 'opened', targets.opened, 6.5, dt);
+      }
       measure();
 
-      lens.col += (focus.col - lens.col) * ease(6);
-      lens.row += (focus.row - lens.row) * ease(6);
-      camera.x += (cameraTarget.x - camera.x) * ease(4);
-      camera.y += (cameraTarget.y - camera.y) * ease(4);
-      // The lens relaxes while it travels and swells again on arrival.
-      const away = Math.hypot(focus.col - lens.col, focus.row - lens.row);
-      const strength = 1 - 0.6 * Math.min(1, away / 10);
-      lens.strength += (strength - lens.strength) * ease(strength < lens.strength ? 9 : 4);
+      (poolJobs.shift() ?? thumbJobs.shift())?.();
+      for (const entry of pool.values()) {
+        if (entry.ready) entry.fade = motion.matches ? 1 : Math.min(1, entry.fade + dt * 4.5);
+        fades[entry.layer] = entry.fade;
+      }
 
-      const lensX = lens.col * box.pitch - camera.x;
-      const lensY = lens.row * box.pitch * ASPECT - camera.y;
-      const push = box.push * lens.strength;
+      const lensX = pose.col * box.pitch - pose.x;
+      const lensY = pose.row * box.pitch * ASPECT - pose.y;
+      const push = box.push * pose.strength;
       layoutSites(now / 1000, lensX, lensY, push);
 
       gl.activeTexture(gl.TEXTURE0);
@@ -896,20 +1018,34 @@ export default function WaveField({
       gl.uniform1f(uniforms.push, push);
       gl.uniform1f(uniforms.reach, box.reach);
       gl.uniform1f(uniforms.pitch, box.pitch);
-      gl.uniform2f(uniforms.origin, win.col * box.pitch - camera.x, win.row * box.pitch * ASPECT - camera.y);
+      gl.uniform2f(uniforms.origin, win.col * box.pitch - pose.x, win.row * box.pitch * ASPECT - pose.y);
       gl.uniform2i(uniforms.window, win.cols, win.rows);
       gl.uniform1f(uniforms.gap, 3.5 * box.dpr);
+      gl.uniform1fv(uniforms.fade, fades);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+      // The caption bows out while the lens is on the move and returns with the new title.
+      const here = shelf.bookAt(focus.col, focus.row);
+      if (here !== waitingId) {
+        waitingId = here;
+        waitingSince = now;
+      }
+      const settled = here === captionId;
+      if (!settled && now - waitingSince > 90 && (pose.caption < 0.12 || motion.matches)) {
+        captionId = here;
+        setFocused(books[here]);
+      }
+      const showCaption = settled && openNow == null && pose.strength > 0.6 ? 1 : 0;
+      if (motion.matches) pose.caption = showCaption;
+      else glide(pose, rate, 'caption', showCaption, showCaption ? 10 : 18, dt);
       const caption = captionRef.current;
       if (caption) {
         const reachPx = (box.push * 1.45) / box.dpr;
-        const cssW = box.w / box.dpr;
-        const width = Math.min(caption.offsetWidth, cssW - 32);
-        const x = clamp(lensX / box.dpr - reachPx, 16, Math.max(16, cssW - width - 16));
-        const y = Math.max(caption.offsetHeight + 72, lensY / box.dpr - reachPx * 0.86);
+        const width = Math.min(captionSize.w, size.w - 32);
+        const x = clamp(lensX / box.dpr - reachPx, 16, Math.max(16, size.w - width - 16));
+        const y = Math.max(captionSize.h + 72, lensY / box.dpr - reachPx * 0.86);
         caption.style.transform = `translate3d(${x}px, ${y}px, 0) translateY(-100%)`;
-        caption.style.opacity = String(clamp((lens.strength - 0.55) / 0.4, 0, 1) * clamp(1 - opened * 4, 0, 1));
+        caption.style.opacity = clamp(pose.caption, 0, 1).toFixed(3);
       }
 
       if (now > nextQueue) {
@@ -919,47 +1055,127 @@ export default function WaveField({
     };
 
     // --- Input ---
-    let drag: { id: number; x: number; y: number; col: number; row: number; moved: boolean } | null = null;
+    interface Drag {
+      id: number;
+      x: number;
+      y: number;
+      /** Where the drag began: the anchor in cells and the camera in pixels. */
+      from: { col: number; row: number; x: number; y: number };
+      /** A mouse pushes the field about. A finger, having no hover, moves the lens. */
+      scrub: boolean;
+      moved: boolean;
+      lastX: number;
+      lastY: number;
+      lastAt: number;
+      vx: number;
+      vy: number;
+    }
+    let drag: Drag | null = null;
     const onPointerDown = (event: PointerEvent) => {
       if (drag || event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, col: focus.col, row: focus.row, moved: false };
+      drag = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        from: { ...anchor, x: cameraTarget.x, y: cameraTarget.y },
+        scrub: event.pointerType === 'touch' || openIdRef.current != null,
+        moved: false,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        lastAt: event.timeStamp,
+        vx: 0,
+        vy: 0,
+      };
+    };
+    const track = (event: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = (event.clientX - rect.left) * box.dpr;
+      pointer.y = (event.clientY - rect.top) * box.dpr;
+    };
+    const scrubTo = (from: Drag['from'], dx: number, dy: number) => {
+      anchor.col = from.col - dx / DRAG_PX_PER_CELL;
+      anchor.row = from.row - dy / (DRAG_PX_PER_CELL * ASPECT);
+      pointer.steering = false;
+      aimAt(anchor.col, anchor.row);
+      aimCamera();
     };
     const onPointerMove = (event: PointerEvent) => {
-      if (!drag || drag.id !== event.pointerId) return;
+      if (!drag) {
+        if (event.pointerType === 'touch' || openIdRef.current != null) return;
+        // Browsers also send a move when only the page changed under a still mouse.
+        if (!pointer.steering && event.movementX === 0 && event.movementY === 0) return;
+        track(event);
+        pointer.steering = true;
+        return;
+      }
+      if (drag.id !== event.pointerId) return;
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
       if (Math.hypot(dx, dy) > 8) drag.moved = true;
       if (!drag.moved) return;
+      const dt = Math.max(1, event.timeStamp - drag.lastAt) / 1000;
+      const blend = Math.min(1, dt * 20);
+      drag.vx += ((event.clientX - drag.lastX) / dt - drag.vx) * blend;
+      drag.vy += ((event.clientY - drag.lastY) / dt - drag.vy) * blend;
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
+      drag.lastAt = event.timeStamp;
       canvas.style.cursor = 'grabbing';
-      setFocus(
-        drag.col - Math.round(dx / DRAG_PX_PER_CELL),
-        drag.row - Math.round(dy / (DRAG_PX_PER_CELL * ASPECT)),
-      );
+      if (drag.scrub) {
+        scrubTo(drag.from, dx, dy);
+      } else {
+        track(event);
+        cameraTarget.x = drag.from.x - dx * box.dpr;
+        cameraTarget.y = drag.from.y - dy * box.dpr;
+      }
     };
     const endDrag = () => {
+      if (drag?.scrub && drag.moved) setFocus(focus.col, focus.row);
       drag = null;
       canvas.style.cursor = 'pointer';
     };
     const onPointerUp = (event: PointerEvent) => {
       if (!drag || drag.id !== event.pointerId) return;
-      const { moved } = drag;
-      endDrag();
+      const ended = drag;
       const open = openIdRef.current != null;
-      if (!moved) {
+      if (ended.moved) {
+        // Let go mid-swing and the field coasts on.
+        const coast = event.timeStamp - ended.lastAt < 60 ? 0.2 : 0;
+        if (ended.scrub) {
+          scrubTo(
+            ended.from,
+            ended.lastX - ended.x + ended.vx * coast,
+            ended.lastY - ended.y + ended.vy * coast,
+          );
+        } else {
+          cameraTarget.x -= ended.vx * coast * box.dpr;
+          cameraTarget.y -= ended.vy * coast * box.dpr;
+        }
+      }
+      endDrag();
+      if (!ended.moved) {
         const cell = pick(event.clientX, event.clientY);
-        if (cell.col !== focus.col || cell.row !== focus.row) setFocus(cell.col, cell.row);
-        else if (!open) openFocused();
+        const same = cell.col === focus.col && cell.row === focus.row;
+        setFocus(cell.col, cell.row);
+        // A mouse already chose by hovering. A first tap only brings the book closer.
+        if (!open && (same || event.pointerType !== 'touch')) openFocused();
       }
       // With details showing, they follow the lens.
       if (open && books[shelf.bookAt(focus.col, focus.row)].id !== openIdRef.current) openFocused();
+    };
+    const onPointerLeave = () => {
+      if (!pointer.steering) return;
+      pointer.steering = false;
+      aimAt(focus.col, focus.row);
+      anchor.col = focus.col;
+      anchor.row = focus.row;
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       if (openIdRef.current != null) return;
       const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
       zoom = clamp(zoom * Math.exp(-delta * 0.0008), 0.6, 1.5);
-      aimCamera();
     };
     const onKey = (event: KeyboardEvent) => {
       if (openIdRef.current != null) return;
@@ -977,16 +1193,25 @@ export default function WaveField({
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKey);
     const observer = new ResizeObserver(() => {
+      captionSize.w = captionRef.current?.offsetWidth ?? 0;
+      captionSize.h = captionRef.current?.offsetHeight ?? 0;
+      if (size.w === root.clientWidth && size.h === root.clientHeight) return;
+      size.w = root.clientWidth;
+      size.h = root.clientHeight;
       measure();
       aimCamera();
       // The pitch changed under the camera, so jump rather than sweep the field.
-      camera.x = cameraTarget.x;
-      camera.y = cameraTarget.y;
+      pose.x = cameraTarget.x;
+      pose.y = cameraTarget.y;
+      rate.x = 0;
+      rate.y = 0;
     });
     observer.observe(root);
+    if (captionRef.current) observer.observe(captionRef.current);
     root.focus({ preventScroll: true });
     frame = requestAnimationFrame(draw);
 
@@ -998,6 +1223,7 @@ export default function WaveField({
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', endDrag);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKey);
       gl.deleteTexture(siteTex);
